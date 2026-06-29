@@ -1,0 +1,789 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Multi Model Compile Error Explainer</title>
+
+<style>
+
+body{
+    background:#0f1117;
+    color:#ffffff;
+    font-family:Arial,sans-serif;
+    padding:30px;
+}
+
+.container{
+    max-width:900px;
+    margin:auto;
+}
+
+textarea,select{
+    width:100%;
+    padding:12px;
+    margin-top:8px;
+    margin-bottom:20px;
+    border-radius:8px;
+    border:1px solid #444;
+    background:#1b1f27;
+    color:white;
+    font-size:15px;
+}
+
+button{
+    padding:12px 25px;
+    background:#7c9cff;
+    border:none;
+    border-radius:8px;
+    cursor:pointer;
+    font-size:16px;
+    font-weight:bold;
+    margin-right:10px;
+}
+
+button:hover{
+    opacity:0.9;
+}
+
+button:disabled{
+    background:#3a4256;
+    color:#8a92a6;
+    cursor:not-allowed;
+    opacity:1;
+}
+
+#status{
+    margin-bottom:12px;
+    color:#7c9cff;
+    font-weight:bold;
+}
+
+#progressWrap{
+    display:none;
+    width:100%;
+    height:10px;
+    background:#1b1f27;
+    border:1px solid #444;
+    border-radius:6px;
+    overflow:hidden;
+    margin-bottom:20px;
+}
+
+#progressBar{
+    height:100%;
+    width:0%;
+    background:#7c9cff;
+    transition:width 0.2s ease;
+}
+
+#output{
+    margin-top:20px;
+    background:#1b1f27;
+    padding:15px;
+    border-radius:8px;
+    min-height:120px;
+}
+
+/* A single code line + its line number in the annotated view. */
+.code-line{
+    display:flex;
+    gap:12px;
+    font-family:monospace;
+    font-size:14px;
+    padding:2px 0;
+}
+
+.code-line .ln{
+    color:#5a6275;
+    min-width:28px;
+    text-align:right;
+    user-select:none;
+}
+
+.code-line .src{
+    white-space:pre;
+}
+
+/* Lines that have an annotation get a subtle highlight. */
+.code-line.flagged{
+    background:#23272f;
+    border-left:3px solid #7c9cff;
+    padding-left:6px;
+}
+
+/* The annotation note shown under a flagged line. */
+.annotation{
+    margin:4px 0 8px 40px;
+    font-family:Arial,sans-serif;
+    font-size:14px;
+    color:#dfe3ec;
+}
+
+/* Small coloured tag for the issue type (logic, syntax, runtime...). */
+.tag{
+    display:inline-block;
+    font-size:11px;
+    font-weight:bold;
+    text-transform:uppercase;
+    padding:2px 7px;
+    border-radius:4px;
+    margin-right:8px;
+    background:#7c9cff;
+    color:#0f1117;
+}
+
+.tag.logic   { background:#ffd479; }
+.tag.runtime { background:#ff8080; }
+.tag.syntax  { background:#9be29b; }
+.tag.type    { background:#c79bff; }
+.tag.style   { background:#79c6ff; }
+
+/* "Notes not tied to a line" section. */
+.other-notes{
+    margin-top:10px;
+    padding-top:8px;
+    border-top:1px solid #2a3142;
+}
+
+/* Collapsible raw-JSON block (handy when a model returns messy output). */
+details{
+    margin-top:12px;
+    color:#8a92a6;
+    font-size:13px;
+}
+
+details pre{
+    white-space:pre-wrap;
+    background:#11141b;
+    padding:10px;
+    border-radius:6px;
+}
+
+/* Batch report cards. */
+.report-card{
+    background:#161a22;
+    border:1px solid #2a3142;
+    border-radius:8px;
+    padding:12px 15px;
+    margin-bottom:14px;
+}
+
+.report-card h3{
+    margin:0 0 4px 0;
+    color:#7c9cff;
+    font-size:16px;
+}
+
+.report-meta{
+    color:#8a92a6;
+    font-size:13px;
+    margin-bottom:10px;
+}
+
+.report-error{ color:#ff8080; }
+
+</style>
+</head>
+
+<body>
+
+<div class="container">
+
+<h1>Multi Model Compile Error Explainer</h1>
+
+<p>Select a model and analyze compiler errors. Output is structured JSON annotations tied to code lines.</p>
+
+<div id="status">
+Model not loaded.
+</div>
+
+<div id="progressWrap">
+    <div id="progressBar"></div>
+</div>
+
+<label>Select Model</label>
+
+<select id="model">
+
+    <option value="TinyLlama-1.1B-Chat-v1.0-q4f16_1-MLC">
+        TinyLlama 1.1B
+    </option>
+
+    <option value="Phi-3-mini-4k-instruct-q4f16_1-MLC">
+        Phi-3 Mini 3.8B
+    </option>
+
+    <option value="gemma-2-2b-it-q4f16_1-MLC">
+        Gemma 2B
+    </option>
+
+    <option value="Llama-3.2-1B-Instruct-q4f16_1-MLC">
+        Llama 3.2 1B
+    </option>
+
+    <option value="Llama-3.2-3B-Instruct-q4f16_1-MLC">
+        Llama 3.2 3B
+    </option>
+
+    <option value="Qwen2.5-0.5B-Instruct-q4f16_1-MLC">
+        Qwen 2.5 0.5B
+    </option>
+
+    <option value="Qwen2.5-1.5B-Instruct-q4f16_1-MLC">
+        Qwen 2.5 1.5B
+    </option>
+
+    <option value="Qwen2.5-3B-Instruct-q4f16_1-MLC">
+        Qwen 2.5 3B
+    </option>
+
+    <option value="SmolLM2-360M-Instruct-q4f16_1-MLC">
+        SmolLM2 360M
+    </option>
+
+    <option value="SmolLM2-1.7B-Instruct-q4f16_1-MLC">
+        SmolLM2 1.7B
+    </option>
+
+</select>
+
+<label>Select Sample Program</label>
+
+<select id="sample">
+    <option value="">Choose Sample</option>
+</select>
+
+<label>Code</label>
+
+<textarea id="code" rows="10"
+placeholder="Paste your code here"></textarea>
+
+<label>Compilation Error</label>
+
+<textarea id="error" rows="5"
+placeholder="Paste compiler error here"></textarea>
+
+<button id="loadBtn">
+Load Model
+</button>
+
+<button id="analyzeBtn">
+Analyze
+</button>
+
+<button id="runAllBtn">
+Run All Samples
+</button>
+
+<div id="output"></div>
+
+</div>
+
+<script type="module">
+
+import * as webllm from
+"https://esm.run/@mlc-ai/web-llm";
+
+const modelSelect   = document.getElementById("model");
+const sampleSelect  = document.getElementById("sample");
+const loadBtn       = document.getElementById("loadBtn");
+const analyzeBtn    = document.getElementById("analyzeBtn");
+const runAllBtn     = document.getElementById("runAllBtn");
+const status        = document.getElementById("status");
+const output        = document.getElementById("output");
+const progressWrap  = document.getElementById("progressWrap");
+const progressBar   = document.getElementById("progressBar");
+
+// One engine for the whole page; we call engine.reload(model) to swap models.
+let engine = null;
+
+// The model that is actually loaded and usable right now.
+let loadedModel = null;
+
+// Allowed issue types. We tell the model to pick from this list so the
+// "tag" colours stay consistent. Anything else still renders, just in the
+// default colour.
+const ISSUE_TYPES = ["syntax", "logic", "runtime", "type", "style"];
+
+const samples = [
+
+{
+title:"Python Division by Zero",
+code:`a = 10
+b = 0
+print(a/b)`,
+
+error:`ZeroDivisionError: division by zero`
+},
+
+{
+title:"Python Undefined Variable",
+code:`print(name)`,
+
+error:`NameError: name 'name' is not defined`
+},
+
+{
+title:"Python Missing Colon",
+code:`if x > 10
+    print(x)`,
+
+error:`SyntaxError: expected ':'`
+},
+
+{
+title:"Python Indentation Error",
+code:`if True:
+print("Hello")`,
+
+error:`IndentationError: expected an indented block`
+},
+
+{
+title:"Python Index Error",
+code:`arr = [1,2,3]
+print(arr[5])`,
+
+error:`IndexError: list index out of range`
+},
+
+{
+title:"Python Type Error",
+code:`a = "10"
+b = 5
+print(a + b)`,
+
+error:`TypeError: can only concatenate str and int`
+},
+
+{
+title:"Java Missing Semicolon",
+code:`public class Test {
+    public static void main(String[] args){
+        System.out.println("Hello")
+    }
+}`,
+
+error:`';' expected`
+},
+
+{
+title:"Java Null Pointer",
+code:`String s = null;
+System.out.println(s.length());`,
+
+error:`NullPointerException`
+},
+
+{
+title:"C Undefined Variable",
+code:`#include<stdio.h>
+
+int main() {
+    printf("%d", x);
+}`,
+
+error:`error: 'x' undeclared`
+},
+
+{
+title:"JavaScript Reference Error",
+code:`console.log(age);`,
+
+error:`ReferenceError: age is not defined`
+},
+
+{
+title:"File Not Found",
+code:`f = open("data.txt")
+print(f.read())`,
+
+error:`FileNotFoundError`
+}
+
+];
+
+samples.forEach((sample,index)=>{
+    const option = document.createElement("option");
+    option.value = index;
+    option.textContent = sample.title;
+    sampleSelect.appendChild(option);
+});
+
+sampleSelect.onchange = () => {
+    if(sampleSelect.value === "") return;
+    const s = samples[sampleSelect.value];
+    document.getElementById("code").value  = s.code;
+    document.getElementById("error").value = s.error;
+};
+
+// ---- Helpers -------------------------------------------------------------
+
+function setBusy(isBusy){
+    loadBtn.disabled     = isBusy;
+    analyzeBtn.disabled  = isBusy;
+    runAllBtn.disabled   = isBusy;
+    modelSelect.disabled = isBusy;
+}
+
+function setProgress(fraction){
+    progressBar.style.width = Math.round(fraction * 100) + "%";
+}
+
+// Prompt that asks the model for JSON ONLY, in the agreed schema.
+// Two tricks that help small models a lot:
+//   1. We number the code lines in the prompt, so the model can copy the
+//      correct line_number instead of guessing.
+//   2. We give one worked example (one-shot) and end with "JSON:" to prime
+//      the model to start its answer with the JSON object.
+function buildPrompt(code, error){
+
+    const numbered = code.split("\n")
+        .map((line, i) => `${i + 1}: ${line}`)
+        .join("\n");
+
+    return `You are a compiler error assistant. Find the problems and describe them as JSON.
+
+Respond with ONLY a JSON object in this exact shape (no markdown, no text before or after):
+{"annotations":[{"line_number":<integer>,"issue_type":"<one of: ${ISSUE_TYPES.join("|")}>","comment":"<short, simple fix>"}]}
+
+Example
+Code:
+1: x = 5
+2: print(y)
+Error:
+NameError: name 'y' is not defined
+JSON:
+{"annotations":[{"line_number":2,"issue_type":"runtime","comment":"y is used but never defined. Define y before printing it."}]}
+
+Rules:
+- Use the line numbers shown in the code below.
+- Report only the lines actually involved (usually 1-3).
+- Keep each comment under 15 words.
+
+Code:
+${numbered}
+Error:
+${error}
+JSON:`;
+}
+
+// Models sometimes wrap JSON in ```json ... ``` fences, add a sentence
+// before/after, or get cut off before finishing. This pulls out the JSON and
+// parses it; if the output was truncated, it repairs it. Throws only if it
+// really can't recover anything, so callers can show the raw text.
+function extractJson(text){
+    // Remove ```json / ``` fences if present.
+    let cleaned = text.replace(/```json/gi, "").replace(/```/g, "").trim();
+
+    // Start from the first "{" (drops any preamble like "Here is the JSON:").
+    const start = cleaned.indexOf("{");
+    if(start === -1) throw new Error("No JSON object found");
+    cleaned = cleaned.slice(start);
+
+    // 1) Best case: the output is complete and valid. Just parse it.
+    try { return JSON.parse(cleaned); }
+    catch (e) { /* fall through to repair below */ }
+
+    // 2) The output was likely cut off (ran out of tokens). Repair it:
+    //    keep up to the last complete "}", drop any dangling comma, then
+    //    close any brackets that are still open. This keeps every complete
+    //    annotation and discards the half-written one at the end.
+    return JSON.parse(repairTruncatedJson(cleaned));
+}
+
+// Turn a truncated JSON string back into valid JSON (best effort).
+function repairTruncatedJson(s){
+
+    // Throw away anything after the last complete "}" (a half-written
+    // trailing object), so we only keep fully-formed pieces.
+    const lastClose = s.lastIndexOf("}");
+    if(lastClose !== -1) s = s.slice(0, lastClose + 1);
+
+    // Remove a comma left dangling at the very end after that cut.
+    s = s.replace(/,\s*$/, "");
+
+    // Walk the string and track which brackets are still open, ignoring any
+    // brackets that appear inside quoted strings.
+    let inString = false, escaped = false;
+    const openStack = [];
+
+    for(let i = 0; i < s.length; i++){
+        const ch = s[i];
+
+        if(inString){
+            if(escaped)        escaped = false;     // skip the escaped char
+            else if(ch === "\\") escaped = true;    // next char is escaped
+            else if(ch === '"')  inString = false;  // string ends
+            continue;
+        }
+
+        if(ch === '"')                  inString = true;
+        else if(ch === "{" || ch === "[") openStack.push(ch);
+        else if(ch === "}" || ch === "]") openStack.pop();
+    }
+
+    // Append the matching closer for everything still open (inner first).
+    while(openStack.length){
+        s += openStack.pop() === "{" ? "}" : "]";
+    }
+
+    return s;
+}
+
+// Ask the model and return { result, rawText }.
+// result is the parsed object, or null if parsing failed.
+async function analyzeOne(code, error){
+
+    const reply = await engine.chat.completions.create({
+        messages: [
+            { role: "system", content: "You output only valid JSON. No prose." },
+            { role: "user",   content: buildPrompt(code, error) }
+        ],
+        temperature: 0.1,   // low temp = more reliable, well-formed JSON
+        max_tokens: 1024    // give enough room to finish the JSON (avoid cut-off)
+        // NOTE: we intentionally do NOT pass response_format here.
+        // In the current WebLLM build, response_format:{type:"json_object"}
+        // routes into the native grammar compiler and can throw a WASM
+        // binding error ("Cannot pass non-string to std::string") on some
+        // models. The prompt already asks for JSON-only and extractJson()
+        // cleans up the output, so guided decoding isn't needed.
+    });
+
+    const rawText = reply.choices[0].message.content;
+
+    let result = null;
+    try { result = extractJson(rawText); }
+    catch (e) { result = null; }   // leave null; caller shows the raw text
+
+    return { result, rawText };
+}
+
+// Render parsed annotations against the code, into the given container.
+// All model text goes in via textContent (never innerHTML) so it is shown
+// as text, never executed.
+function renderAnnotations(code, result, rawText, container){
+
+    // If we couldn't parse JSON, show the raw model output instead.
+    if(!result || !Array.isArray(result.annotations)){
+        const warn = document.createElement("div");
+        warn.className = "report-error";
+        warn.textContent = "Could not parse JSON from the model. Raw output:";
+        const pre = document.createElement("pre");
+        pre.textContent = rawText;
+        container.appendChild(warn);
+        container.appendChild(pre);
+        return;
+    }
+
+    // Group annotations by line number for easy lookup while we print lines.
+    const byLine = {};
+    const others = []; // annotations whose line_number is missing/out of range
+    const lines = code.split("\n");
+
+    result.annotations.forEach(a => {
+        const n = Number(a.line_number);
+        if(Number.isInteger(n) && n >= 1 && n <= lines.length){
+            (byLine[n] = byLine[n] || []).push(a);
+        } else {
+            others.push(a);
+        }
+    });
+
+    // Print each code line; under flagged lines, print their annotations.
+    lines.forEach((lineText, i) => {
+        const lineNo = i + 1;
+        const flagged = byLine[lineNo];
+
+        const row = document.createElement("div");
+        row.className = "code-line" + (flagged ? " flagged" : "");
+
+        const ln = document.createElement("span");
+        ln.className = "ln";
+        ln.textContent = lineNo;
+
+        const src = document.createElement("span");
+        src.className = "src";
+        src.textContent = lineText || " ";
+
+        row.appendChild(ln);
+        row.appendChild(src);
+        container.appendChild(row);
+
+        if(flagged){
+            flagged.forEach(a => container.appendChild(makeAnnotation(a)));
+        }
+    });
+
+    // Any notes not tied to a valid line go in a separate section.
+    if(others.length){
+        const box = document.createElement("div");
+        box.className = "other-notes";
+        const h = document.createElement("div");
+        h.textContent = "Other notes:";
+        box.appendChild(h);
+        others.forEach(a => box.appendChild(makeAnnotation(a)));
+        container.appendChild(box);
+    }
+
+    // Collapsible raw JSON for debugging / verification.
+    const det = document.createElement("details");
+    const sum = document.createElement("summary");
+    sum.textContent = "View raw JSON";
+    const pre = document.createElement("pre");
+    pre.textContent = JSON.stringify(result, null, 2);
+    det.appendChild(sum);
+    det.appendChild(pre);
+    container.appendChild(det);
+}
+
+// Build one annotation element: a coloured issue tag + the comment text.
+function makeAnnotation(a){
+    const wrap = document.createElement("div");
+    wrap.className = "annotation";
+
+    const type = String(a.issue_type || "note").toLowerCase();
+    const tag = document.createElement("span");
+    tag.className = "tag " + (ISSUE_TYPES.includes(type) ? type : "");
+    tag.textContent = type;
+
+    const text = document.createElement("span");
+    text.textContent = a.comment || "";
+
+    wrap.appendChild(tag);
+    wrap.appendChild(text);
+    return wrap;
+}
+
+// ---- Load model ----------------------------------------------------------
+
+loadBtn.onclick = async () => {
+
+    const model = modelSelect.value;
+
+    setBusy(true);
+    output.innerHTML = "";
+    progressWrap.style.display = "block";
+    setProgress(0);
+    status.innerText = "Loading " + model + "...";
+
+    try {
+        if(!engine){
+            engine = new webllm.MLCEngine({
+                initProgressCallback: (report) => {
+                    status.innerText = report.text;
+                    setProgress(report.progress);
+                }
+            });
+        }
+
+        await engine.reload(model);
+
+        loadedModel = model;
+        setProgress(1);
+        status.innerText = model + " loaded successfully.";
+    }
+    catch(err){
+        loadedModel = null;
+        status.innerText = "Model loading failed.";
+        output.innerText =
+            "This model may not be supported by your browser/WebLLM version. " +
+            "Make sure WebGPU is available (try a recent Chrome or Edge).";
+        console.log(err);
+    }
+    finally {
+        setBusy(false);
+        setTimeout(() => { progressWrap.style.display = "none"; }, 800);
+    }
+};
+
+// ---- Analyze (single) ----------------------------------------------------
+
+analyzeBtn.onclick = async () => {
+
+    if(!loadedModel){
+        output.innerText = "Please load a model first.";
+        return;
+    }
+
+    const code  = document.getElementById("code").value;
+    const error = document.getElementById("error").value;
+
+    setBusy(true);
+    output.innerText = "Generating answer...";
+
+    try {
+        const { result, rawText } = await analyzeOne(code, error);
+        output.innerHTML = "";                 // clear "Generating..."
+        renderAnnotations(code, result, rawText, output);
+    }
+    catch(err){
+        output.innerText = "Error generating response.";
+        console.log(err);
+    }
+    finally {
+        setBusy(false);
+    }
+};
+
+// ---- Run All Samples (batch report) -------------------------------------
+
+runAllBtn.onclick = async () => {
+
+    if(!loadedModel){
+        output.innerText = "Please load a model first.";
+        return;
+    }
+
+    setBusy(true);
+    output.innerHTML = "";
+
+    const heading = document.createElement("h2");
+    heading.textContent = "Report - " + loadedModel;
+    output.appendChild(heading);
+
+    for(let i = 0; i < samples.length; i++){
+
+        const s = samples[i];
+        status.innerText = `Running ${i + 1}/${samples.length}: ${s.title}`;
+
+        const card = document.createElement("div");
+        card.className = "report-card";
+
+        const title = document.createElement("h3");
+        title.textContent = `${i + 1}. ${s.title}`;
+        card.appendChild(title);
+
+        const meta = document.createElement("div");
+        meta.className = "report-meta";
+        meta.textContent = `Error: ${s.error}`;
+        card.appendChild(meta);
+
+        output.appendChild(card);
+
+        try {
+            const start = performance.now();
+            const { result, rawText } = await analyzeOne(s.code, s.error);
+            const seconds = ((performance.now() - start) / 1000).toFixed(1);
+
+            meta.textContent = `Error: ${s.error}  •  ${seconds}s`;
+            renderAnnotations(s.code, result, rawText, card);
+        }
+        catch(err){
+            const fail = document.createElement("div");
+            fail.className = "report-error";
+            fail.textContent = "Failed to generate a response for this sample.";
+            card.appendChild(fail);
+            console.log(err);
+        }
+    }
+
+    status.innerText = `Done. Ran ${samples.length} samples on ${loadedModel}.`;
+    setBusy(false);
+};
+
+</script>
+
+</body>
+</html>
